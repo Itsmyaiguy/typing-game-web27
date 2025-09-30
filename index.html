@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Side-Scrolling Typing Game</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Tailwind CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-tr from-indigo-300 via-sky-200 to-pink-200 min-h-screen flex flex-col items-center justify-center">
+
+  <!-- Info Header -->
+  <div class="w-full flex justify-between px-8 pt-6">
+    <span class="text-xl text-indigo-700 font-semibold">Aesthetic Typing Adventure</span>
+    <span id="score" class="bg-white bg-opacity-80 rounded px-4 py-2 text-pink-700 text-xl font-bold shadow">Score: 0</span>
+  </div>
+
+  <!-- Game Container -->
+  <div id="game-container"
+    class="relative mt-12 mb-8 rounded-lg shadow-2xl border-4 border-indigo-400 overflow-hidden"
+    style="width: 800px; height: 340px; background: rgba(255,255,255,0.5);">
+    <canvas id="game" width="800" height="340" class="block"></canvas>
+    <!-- Typing prompt overlays here -->
+    <div id="typing-modal"
+         class="absolute inset-0 bg-white bg-opacity-90 hidden flex flex-col items-center justify-center">
+      <div class="text-lg mb-4 text-indigo-700">Type the word:</div>
+      <div id="word-to-type" class="font-mono text-3xl text-pink-600 tracking-widest mb-4"></div>
+      <input id="typing-input"
+             class="text-2xl px-4 py-2 border-2 border-indigo-400 rounded text-center focus:outline-none"
+             autocomplete="off"
+             spellcheck="false"
+             disabled />
+      <div id="word-timer" class="mt-4 text-sm text-gray-500"></div>
+    </div>
+  </div>
+
+  <!-- Controls Instructions -->
+  <div class="flex flex-col items-center mb-4">
+    <span class="text-md text-gray-700 font-medium mt-2">Move: <span class="font-bold text-indigo-500">WASD</span> &nbsp;|&nbsp;
+    Type words fast when you see them!</span>
+  </div>
+
+  <!-- Footer -->
+  <footer class="text-xs text-gray-500 mt-6">Made with TailwindCSS | Type quickly for max points!</footer>
+
+  <script>
+    // === Game Variables ===
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+
+    // Player sprite options (circle, to keep it simple)
+    const player = {
+      x: 100,
+      y: height-80,
+      r: 18,
+      speed: 3.5,
+      vx: 0,
+      vy: 0
+    };
+    let move = {w:false, a:false, s:false, d:false};
+
+    // World and scrolling
+    let worldScroll = 0;
+
+    // Points
+    let score = 0;
+
+    // Word mechanics
+    const words = [
+      "banana", "artificial", "serendipity", "quasar", "umbrella", "velocity", "twilight", "python", "azure",
+      "clandestine", "horizon", "cuddle", "aesthetic", "magnolia", "vortex", "zephyr", "luminescent", "butterfly",
+      "dizzying", "marvelous", "kaleidoscope", "symphony", "puzzle", "iridescent", "whimsical", "fortitude",
+      "stellar", "enigma", "lively", "cascade", "paradox", "tranquil", "fizz", "gravity", "spectrum", "prism",
+      "harbinger", "ember", "silhouette", "mosaic", "radiance", "ginger", "twinkle", "dreamscape", "verdant",
+      "cryptic", "infinitesimal", "galaxy", "nebula", "pulse", "wanderlust"
+    ];
+
+    let wordObjects = [];
+    let lastWordX = 0;
+
+    // Typing Modal
+    const typingModal = document.getElementById('typing-modal');
+    const wordToType = document.getElementById('word-to-type');
+    const typingInput = document.getElementById('typing-input');
+    const wordTimer = document.getElementById('word-timer');
+
+    let activeWord = null;
+    let wordStartTime = 0;
+
+    // === Utility Functions ===
+    function getRandomWord() {
+      return words[Math.floor(Math.random() * words.length)];
+    }
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
+
+    // === Draw Everything ===
+    function drawBg() {
+      // Simple aesthetic backdrop with "hills"
+      ctx.save();
+      ctx.clearRect(0,0,width,height);
+      ctx.fillStyle = '#dbeafe';
+      ctx.fillRect(0,0,width,height);
+
+      // Draw hills
+      ctx.beginPath();
+      ctx.moveTo(0, height-40);
+      for (let x=0; x<=width; x+=5) {
+        const wx = worldScroll + x;
+        const y = height-60 - Math.sin((wx)/120)*14 - Math.cos((wx)/70)*11;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(width, height);
+      ctx.lineTo(0,height);
+      ctx.closePath();
+      ctx.fillStyle = "#a5b4fc";
+      ctx.globalAlpha = 0.4;
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+      ctx.restore();
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.r, 0, Math.PI*2);
+      ctx.fillStyle = "#f472b6"; // pink
+      ctx.shadowColor = "#f9a8d4";
+      ctx.shadowBlur = 14;
+      ctx.fill();
+      ctx.closePath();
+      // Face
+      ctx.beginPath();
+      ctx.arc(player.x, player.y-4, 7, 0, Math.PI*2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.closePath();
+      ctx.beginPath();
+      ctx.arc(player.x-3, player.y-3, 1.5, 0, Math.PI*2);
+      ctx.fillStyle = "#5b21b6";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(player.x+3, player.y-3, 1.5, 0, Math.PI*2);
+      ctx.fillStyle = "#5b21b6";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawWords() {
+      wordObjects.forEach(wordObj => {
+        ctx.save();
+        ctx.font = "bold 22px monospace";
+        ctx.textAlign = "center";
+        ctx.shadowColor = "#a21caf";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = wordObj.typed ? "#34d399" : "#a21caf";
+        ctx.fillText(wordObj.word, wordObj.x - worldScroll, wordObj.y);
+        ctx.restore();
+      });
+    }
+
+    // === Game Loop ===
+    function gameLoop() {
+      // Movement
+      player.vx = (move.d ? 1 : 0) - (move.a ? 1 : 0);
+      player.vy = (move.s ? 1 : 0) - (move.w ? 1 : 0);
+
+      // Diagonal adjust
+      let mag = Math.hypot(player.vx, player.vy);
+      if (mag > 0) {
+        player.vx *= player.speed/mag;
+        player.vy *= player.speed/mag;
+      }
+
+      player.x = clamp(player.x + player.vx, 30, width-30);
+      player.y = clamp(player.y + player.vy, 38, height-38);
+
+      // Scroll world visually (side scroll effect)
+      worldScroll += player.vx;
+
+      // Generate new words periodically
+      if (wordObjects.length < 4 || worldScroll - lastWordX > 300 + Math.random()*250) {
+        const wx = worldScroll + width + Math.random()*150;
+        const wy = 80 + Math.random()*(height-150);
+        wordObjects.push({
+          x: wx,
+          y: wy,
+          word: getRandomWord(),
+          typed: false
+        });
+        lastWordX = worldScroll;
+      }
+
+      // Draw everything
+      drawBg();
+      drawPlayer();
+      drawWords();
+
+      // Check collisions
+      if (!activeWord && !typingModal.classList.contains('flex')) {
+        for (let wordObj of wordObjects) {
+          if (wordObj.typed) continue;
+          const dx = player.x + worldScroll - wordObj.x;
+          const dy = player.y - wordObj.y;
+          if (Math.abs(dx) < 38 && Math.abs(dy) < 30) {
+            triggerWord(wordObj);
+            break;
+          }
+        }
+      }
+
+      // Remove old words
+      wordObjects = wordObjects.filter(wordObj => wordObj.x - worldScroll > -90 || !wordObj.typed);
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // === Typing Modal ===
+    function triggerWord(wordObj) {
+      activeWord = wordObj;
+      wordToType.textContent = wordObj.word;
+      typingInput.value = "";
+      typingInput.disabled = false;
+      typingInput.focus();
+      typingModal.classList.remove('hidden');
+      typingModal.classList.add('flex');
+      wordStartTime = performance.now();
+      typingInput.maxLength = wordObj.word.length + 3;
+      wordTimer.textContent = "Type quickly!";
+    }
+
+    typingInput.addEventListener('input', function() {
+      // live match (nice for beginners)
+      let expected = activeWord.word;
+      if (typingInput.value === expected) {
+        let timeTaken = (performance.now() - wordStartTime) / 1000;
+        let baseScore = Math.max(1, expected.length * 10);
+        let bonus = Math.max(0, Math.floor((expected.length * 2 - timeTaken*4)*2));
+        let gained = baseScore + bonus;
+        score += gained;
+        document.getElementById('score').textContent = "Score: " + score;
+        activeWord.typed = true;
+        typingModal.classList.remove('flex');
+        typingModal.classList.add('hidden');
+        wordTimer.textContent = "";
+        activeWord = null;
+      } else {
+        // Animate part that is correct
+        let cur = typingInput.value;
+        let right = 0;
+        while (cur[right] && cur[right] === expected[right]) right++;
+        wordToType.innerHTML = '<span class="text-green-600">'+
+          expected.substring(0,right)+'</span>'+
+          expected.substring(right);
+      }
+    });
+
+    // Timer display during typing
+    function updateWordTimer() {
+      if (activeWord) {
+        let elapsed = (performance.now() - wordStartTime)/1000;
+        wordTimer.textContent = `Time: ${elapsed.toFixed(2)}s`;
+      }
+      requestAnimationFrame(updateWordTimer);
+    }
+
+    // Keyboard controls
+    document.addEventListener('keydown', e => {
+      if (typingModal.classList.contains('flex')) return;
+      if (e.code === 'KeyW') move.w=true;
+      if (e.code === 'KeyS') move.s=true;
+      if (e.code === 'KeyA') move.a=true;
+      if (e.code === 'KeyD') move.d=true;
+    });
+    document.addEventListener('keyup', e => {
+      if (e.code === 'KeyW') move.w=false;
+      if (e.code === 'KeyS') move.s=false;
+      if (e.code === 'KeyA') move.a=false;
+      if (e.code === 'KeyD') move.d=false;
+    });
+
+    // Prevents standard WASD scrolling page
+    window.addEventListener('keydown', function(e) {
+      if(['KeyW','KeyA','KeyS','KeyD',' '].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Escape' && typingModal.classList.contains('flex')) {
+        typingModal.classList.remove('flex');
+        typingModal.classList.add('hidden');
+        typingInput.blur();
+        activeWord = null;
+      }
+    });
+
+    // Focus the input when modal shows
+    typingModal.addEventListener('transitionend', ()=>{
+      if (typingModal.classList.contains('flex')) typingInput.focus();
+    });
+
+    // Start the game
+    gameLoop();
+    updateWordTimer();
+
+  </script>
+</body>
+</html>
